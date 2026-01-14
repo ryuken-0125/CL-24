@@ -26,11 +26,20 @@ void Main()
 	world.registerObject(new EnemySpawner(&world, Scene::Size() * Vec2 { 0.6f, 0.2f }));
 	world.registerObject(new EnemySpawner(&world, Scene::Size() * Vec2 { 0.4f, 0.2f }));
 	world.registerObject(new EnemySpawner(&world, Scene::Size() * Vec2 { 0.2f, 0.2f }));
-	// テスト用アイテム
-	world.registerObject(new Item(&world, Vec2(200, 100), ItemType::Heal));
-	world.registerObject(new Item(&world, Vec2(300, 150), ItemType::Heal));
-	// スコアアイテム
-	world.registerObject(new Item(&world, Vec2(400, 200), ItemType::Score));
+
+	// --- アイテム配置テスト ---
+		// キノコ（巨大化）
+	world.registerObject(new Item(&world, Vec2(200, 200), ItemType::Mushroom));
+	world.registerObject(new Item(&world, Vec2(250, 100), ItemType::Mushroom));
+
+	// 瓶（回復）
+	world.registerObject(new Item(&world, Vec2(400, 200), ItemType::Potion));
+	world.registerObject(new Item(&world, Vec2(450, 100), ItemType::Potion));
+
+	// スコア
+	world.registerObject(new Item(&world, Vec2(600, 200), ItemType::Score));	while (System::Update())
+
+
 	while (System::Update())
 	{
 		world.update();

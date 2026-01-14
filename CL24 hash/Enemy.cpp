@@ -1,6 +1,8 @@
 ﻿#include "stdafx.h"
 #include "Enemy.h"
 #include "GameWorld.h"
+#include "item.h"
+#include "Player.h"
 
 Enemy::Enemy(GameWorld* owner, const Vec2& pos)
 	: GameObject(owner, U"Enemy")
@@ -24,9 +26,33 @@ void Enemy::update()
 {
 	if (m_hp <= 0)
 	{
+		auto players = m_owner->getObjectsByTag(U"Player");
+		if (!players.isEmpty())
+		{
+			// Player* にキャストして関数を呼ぶ
+			if (auto* player = dynamic_cast<Player*>(players[0]))
+			{
+				player->addScore(10);
+			}
+		}
+
+		// ドロップするアイテムの候補リスト
+		const Array<ItemType> dropCandidates = {
+			ItemType::Score,
+			ItemType::Potion,
+			ItemType::Mushroom
+
+		};
+		// リストからランダムに1つ選ぶ (Siv3Dの choice() 機能)
+		ItemType dropType = dropCandidates.choice();
+
+		// アイテムを生成（自分の位置に）
+		m_owner->registerObject(new Item(m_owner, getPos(), dropType));
+
 		destroy();
 		return;
 	}
+
 
 	// プレイヤーを探して追いかける
 	auto players = m_owner->getObjectsByTag(U"Player");
@@ -41,6 +67,15 @@ void Enemy::update()
 		// プレイヤーに向かって移動
 		setPos(getPos() + toPlayer.normalized() * MOVE_SPEED * Scene::DeltaTime());
 	}
+
+	// 自分の当たり判定とプレイヤーの当たり判定が重なっているか
+	if (getCollision().intersects(target->getCollision()))
+	{
+		// プレイヤーに10ダメージを与える
+		// (プレイヤー側で無敵時間の判定を行うので、毎フレーム呼んでも大丈夫)
+		target->damage(10);
+	}
+
 }
 
 void Enemy::draw() const

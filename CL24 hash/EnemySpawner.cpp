@@ -24,7 +24,7 @@ void EnemySpawner::update()
 
 		// 画面上の敵が5体未満なら生成する
 		auto enemies = m_owner->getObjectsByTag(U"Enemy");
-		if (enemies.size() < 5)
+		if (enemies.size() < 1000)
 		{
 			m_owner->registerObject(new Enemy(m_owner, getPos()));
 		}

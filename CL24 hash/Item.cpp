@@ -49,7 +49,8 @@ void Item::draw() const
 		getCollision().draw(Palette::Lawngreen);
 	}
 }
-*/
+
+/////////////////////////////////////////////////////////////////////////
 
 #include "stdafx.h"
 #include "Item.h"
@@ -132,5 +133,98 @@ void Item::draw() const
 	{
 		// アイテム状態の描画
 		TextureAsset(U"ItemHeal").resized(30).drawAt(getPos());
+	}
+}
+*/
+
+#include "stdafx.h"
+#include "Item.h"
+#include "GameWorld.h"
+#include "Player.h"
+
+Item::Item(GameWorld* owner, const Vec2& pos, ItemType type)
+	: GameObject(owner, U"Item")
+	, m_type(type)
+{
+	setPos(pos);
+	setCollisionRadius(15.0);
+
+	// --- アイテムアイコンの登録 ---
+	// 瓶（ポーション）: フラスコアイコン
+	if (!TextureAsset::IsRegistered(U"ItemPotion"))
+	{
+		TextureAsset::Register(U"ItemPotion", 0xF0243_icon, 64);
+	}
+	// キノコ: キノコアイコン（なければ円で代用される）
+	if (!TextureAsset::IsRegistered(U"ItemMushroom"))
+	{
+		// 0xF12F8 はMaterial Design Iconsのキノコ
+		TextureAsset::Register(U"ItemMushroom", 0xF12F8_icon, 64);
+	}
+}
+
+bool Item::isStockable() const
+{
+	// ポーションとキノコはストック可能
+	return (m_type == ItemType::Potion) || (m_type == ItemType::Mushroom);
+}
+
+void Item::update()
+{
+	// 落下処理
+	Vec2 nextPos = getPos();
+	nextPos.y += m_fallSpeed * Scene::DeltaTime();
+	setPos(nextPos);
+
+	if (nextPos.y > Scene::Size().y + 50)
+	{
+		destroy();
+	}
+
+	// プレイヤーとの接触
+	auto players = m_owner->getObjectsIsOverlapping(getCollision(), U"Player");
+	for (auto* obj : players)
+	{
+		Player* player = dynamic_cast<Player*>(obj);
+		if (!player) continue;
+
+		if (isStockable())
+		{
+			// インベントリに追加
+			if (player->addItem(m_type))
+			{
+				Print << U"Item Stocked!";
+				destroy();
+			}
+		}
+		else
+		{
+			// 即時アイテム
+			if (m_type == ItemType::Score)
+			{
+				player->addScore(100);
+				Print << U"Score Up! +100";
+			}
+			destroy();
+		}
+		break;
+	}
+}
+
+void Item::draw() const
+{
+	if (m_type == ItemType::Score)
+	{
+		getCollision().draw(Palette::Yellow);
+	}
+	else if (m_type == ItemType::Potion)
+	{
+		// 瓶（ポーション）描画
+		TextureAsset(U"ItemPotion").resized(30).drawAt(getPos(), Palette::Lime);
+	}
+	else if (m_type == ItemType::Mushroom)
+	{
+		// キノコ描画
+		TextureAsset(U"ItemMushroom").resized(30).drawAt(getPos(), Palette::Red);
 	}
 }

@@ -105,20 +105,47 @@ Player::Player(GameWorld* owner, const Vec2& pos)
 		TextureAsset::Register(U"PlayerAttack", 0xF17C4_icon, 128);
 	}
 	// アイテムアイコン（Item.cppでも登録しているが念のため）
-	if (!TextureAsset::IsRegistered(U"ItemHeal"))
-	{
-		TextureAsset::Register(U"ItemHeal", 0xF0243_icon, 64);
-	}
+	if (!TextureAsset::IsRegistered(U"ItemPotion")) TextureAsset::Register(U"ItemPotion", 0xF0243_icon, 64);
+	if (!TextureAsset::IsRegistered(U"ItemMushroom")) TextureAsset::Register(U"ItemMushroom", 0xF12F8_icon, 64);
+
+}
+
+void Player::addScore(int val)
+{
+	m_score += val;
 }
 
 void Player::damage(int val)
 {
+
+	// リトライ待ち状態ならダメージを受けない
+	if (m_state == State::RetryWait) return;
+
+	// 無敵時間中はダメージを受けない (1.0秒間)
+	if (m_invincibleTimer.isRunning() && m_invincibleTimer.sF() < 1.0)
+	{
+		return;
+	}
+
 	m_hp -= val;
+	m_invincibleTimer.restart(); // 無敵タイマースタート
+
+	Print << U"Ouch! HP:" << m_hp; // デバッグ表示
+
 	if (m_hp <= 0)
 	{
 		m_hp = 0;
-		Print << U"Game Over";
-		destroy();
+		// ★追加: スコアが5000以上ならリトライ選択へ★
+		if (m_score >= 5000)
+		{
+			m_state = State::RetryWait;
+			Print << U"Retry Chance!";
+		}
+		else
+		{
+			Print << U"Game Over";
+			destroy();
+		}
 	}
 }
 
@@ -131,6 +158,45 @@ void Player::heal(int val)
 
 void Player::update()
 {
+	if (m_state == State::RetryWait)
+	{
+		// Yキーでリトライ
+		if (KeyY.down())
+		{
+			m_score -= 5000;	// 5000ポイント消費
+			m_hp = m_maxHp;		// HP全快
+			m_state = State::Normal;
+			Print << U"Retried!";
+		}
+		// Nキーで諦める
+		else if (KeyN.down())
+		{
+			Print << U"Game Over";
+			destroy();
+		}
+		return; // リトライ待ち中は他の操作を受け付けない
+	}
+
+
+	// --- 巨大化管理 ---
+	if (m_giantTimer.isRunning())
+	{
+		// 巨大化中は当たり判定を大きくする (通常20 -> 巨大40)
+		setCollisionRadius(40.0);
+
+		// 10秒経過したら巨大化終了
+		if (m_giantTimer.sF() >= 10.0)
+		{
+			m_giantTimer.reset();
+			setCollisionRadius(20.0); // サイズを戻す
+			Print << U"Return to Normal size";
+		}
+	}
+	else
+	{
+		setCollisionRadius(20.0);
+	}
+
 	// --- 移動処理 ---
 	Vec2 dir{ 0, 0 };
 	if (KeyW.pressed()) dir.y -= 1;
@@ -140,7 +206,14 @@ void Player::update()
 
 	if (!dir.isZero() && m_state == State::Normal)
 	{
+		// 巨大化しても移動速度はそのまま（変えたければここで倍率をかける）
 		const Vec2 move = dir.normalized() * MOVE_SPEED * Scene::DeltaTime();
+		setPos(getPos() + move);
+	}
+
+	if (m_giantTimer.isRunning())
+	{
+		const Vec2 move = dir.normalized() * MOVE_SPEED *1.25* Scene::DeltaTime();
 		setPos(getPos() + move);
 	}
 
@@ -165,11 +238,8 @@ void Player::performAttack()
 	m_state = State::Attack;
 	m_attackDelay.restart();
 
-	// ★攻撃位置の調整★
-	// ここでオフセット（ずらし量）を設定します。
-	// 例えば {50, 0} なら右に50ピクセルずれた位置に出ます。
-	// 向きに合わせて変えたい場合は、Playerに向き変数を持たせて分岐させます。
-	Vec2 attackOffset = { -50, -50 }; 
+	double offsetX = isGiant() ? 100.0 : 50.0;
+	Vec2 attackOffset = { -50, -50 };
 	// 攻撃オブジェクトを生成
 	m_owner->registerObject(new Attack(m_owner, getPos() + attackOffset));
 }
@@ -227,27 +297,44 @@ void Player::updateInventoryInput()
 void Player::useSelectedItem()
 {
 	auto& slot = m_inventory[m_selectedSlotIndex];
-
-	// 空のスロットなら何もしない
 	if (slot.type == ItemType::None || slot.count <= 0) return;
 
-	// アイテムの効果を発動
-	if (slot.type == ItemType::Heal)
+	// --- アイテム効果の発動 ---
+	if (slot.type == ItemType::Potion)
 	{
-		heal(30); // 30回復
+		// 瓶（回復）
+		heal(30);
+	}
+	else if (slot.type == ItemType::Mushroom)
+	{
+		// キノコ（巨大化）
+		m_giantTimer.restart(); // タイマースタート
+		Print << U"Giant Mode!";
 	}
 
-	// 所持数を減らす
 	slot.count--;
 	if (slot.count <= 0)
 	{
-		// なくなったらアイテムタイプをNoneに戻す
 		slot.type = ItemType::None;
 	}
 }
 
 void Player::draw() const
 {
+	// ★追加: スコア表示 (画面右上)★
+	FontAsset(U"DefaultFont")(U"Score: ", m_score)
+		.draw(Arg::topRight = Scene::Rect().tr().movedBy(-20, 20), Palette::White);
+
+	// ★追加: リトライメニュー表示★
+	if (m_state == State::RetryWait)
+	{
+		drawRetryMenu();
+		// リトライ待ち中もプレイヤーは描画したいので続行
+	}
+
+	// 巨大化中は表示倍率を2倍にする
+	double scale = isGiant() ? 2.0 : 1.0;
+
 	// キャラクタ描画
 	if (m_state == State::Normal)
 	{
@@ -260,7 +347,8 @@ void Player::draw() const
 
 	// HPバー簡易表示
 	const double hpRatio = Max(0.0, (double)m_hp / m_maxHp);
-	RectF{ getPos().x - 20, getPos().y - 40, 40 * hpRatio, 6 }.draw(Palette::Green);
+	RectF{ getPos().x - 20 * scale, getPos().y - 40 * scale, 40 * scale * hpRatio, 6 * scale }
+	.draw(Palette::Green);
 
 	// インベントリUI描画
 	drawInventoryUI();
@@ -277,28 +365,45 @@ void Player::drawInventoryUI() const
 	for (int i = 0; i < INVENTORY_SIZE; ++i)
 	{
 		const RectF slotRect{ startPos.x + i * (slotSize + padding), startPos.y, slotSize, slotSize };
+		slotRect.draw(Palette::Gray).drawFrame(2, Palette::Black);
 
-		// スロットの背景
-		slotRect.draw(Palette::Gray);
-		slotRect.drawFrame(2, Palette::Black);
-
-		// 選択中のスロットを強調表示
-		if (i == m_selectedSlotIndex)
-		{
-			slotRect.drawFrame(4, Palette::Orange);
-		}
+		if (i == m_selectedSlotIndex) slotRect.drawFrame(4, Palette::Orange);
 
 		const auto& slot = m_inventory[i];
 		if (slot.type != ItemType::None && slot.count > 0)
 		{
-			// アイテムアイコン描画
-			if (slot.type == ItemType::Heal)
+			// アイテムごとのアイコン描画
+			if (slot.type == ItemType::Potion)
 			{
-				TextureAsset(U"ItemHeal").resized(slotSize - 8).drawAt(slotRect.center());
+				TextureAsset(U"ItemPotion").resized(slotSize - 8).drawAt(slotRect.center(), Palette::Lime);
+			}
+			else if (slot.type == ItemType::Mushroom)
+			{
+				TextureAsset(U"ItemMushroom").resized(slotSize - 8).drawAt(slotRect.center(), Palette::Red);
 			}
 
-			// .br() を使用します
 			FontAsset(U"DefaultFont")(slot.count).drawAt(slotRect.br() - Vec2{ 10, 10 }, Palette::White);
 		}
 	}
+}
+
+void Player::drawRetryMenu() const
+{
+	// 画面全体を少し暗くする
+	Scene::Rect().draw(ColorF(0, 0, 0, 0.5));
+
+	// 中央にメッセージウィンドウ
+	RectF window{ Arg::center = Scene::Center(), 600, 300 };
+	window.draw(Palette::Black).drawFrame(4, Palette::White);
+
+	FontAsset(U"DefaultFont")(U"YOU DIED").drawAt(40, window.center().movedBy(0, -80), Palette::Red);
+
+	FontAsset(U"DefaultFont")(U"Retry? (Cost 5000 Score)")
+		.drawAt(24, window.center(), Palette::White);
+
+	FontAsset(U"DefaultFont")(U"[Y] Yes  /  [N] No")
+		.drawAt(24, window.center().movedBy(0, 60), Palette::Yellow);
+
+	FontAsset(U"DefaultFont")(U"Current Score: ", m_score)
+		.drawAt(20, window.center().movedBy(0, 100), Palette::Lightgray);
 }
